@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Blooming Vase AR</title>
+<style>
+  html,body{margin:0;height:100%;overflow:hidden;background:#222;font-family:system-ui,sans-serif;color:#fff}
+  #ar{position:fixed;inset:0}
+  #start{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;text-align:center;padding:24px;background:#222;z-index:10}
+  button{font-size:18px;padding:14px 32px;border:0;border-radius:30px;background:#f0b48c;color:#222}
+  #hint{position:fixed;bottom:24px;left:16px;right:16px;text-align:center;text-shadow:0 1px 4px #000;z-index:5;display:none}
+</style>
+<script type="importmap">
+{"imports":{
+  "three":"https://unpkg.com/three@0.160.0/build/three.module.js",
+  "three/addons/":"https://unpkg.com/three@0.160.0/examples/jsm/",
+  "mindar-image-three":"https://cdn.jsdelivr.net/npm/mind-ar@1.2.5/dist/mindar-image-three.prod.js"
+}}
+</script>
+</head>
+<body>
+<div id="ar"></div>
+<div id="start">
+  <h2>Blooming Vase</h2>
+  <p>Point your camera at the picture card to see the flowers come alive.</p>
+  <button id="btn">Open camera</button>
+</div>
+<div id="hint">Point at the picture card</div>
+
+<script type="module">
+import * as THREE from 'three';
+import { MindARThree } from 'mindar-image-three';
+
+function texture(draw){
+  const c = document.createElement('canvas');
+  c.width = c.height = 128;
+  draw(c.getContext('2d'));
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+const petal = color => texture(g => {
+  g.fillStyle = color;
+  g.beginPath();
+  g.moveTo(64,118);
+  g.bezierCurveTo(0,80,10,5,64,28);
+  g.bezierCurveTo(118,5,128,80,64,118);
+  g.fill();
+});
+const glow = texture(g => {
+  const r = g.createRadialGradient(64,64,0,64,64,64);
+  r.addColorStop(0,'rgba(255,255,230,1)');
+  r.addColorStop(0.25,'rgba(255,225,140,.8)');
+  r.addColorStop(1,'rgba(255,225,140,0)');
+  g.fillStyle = r;
+  g.fillRect(0,0,128,128);
+});
+
+async function start(){
+  document.getElementById('start').style.display = 'none';
+  const hint = document.getElementById('hint');
+  hint.style.display = 'block';
+  hint.textContent = 'Starting camera...';
+
+  const mindar = new MindARThree({
+    container: document.getElementById('ar'),
+    imageTargetSrc: './targets.mind'
+  });
+  const { renderer, scene, camera } = mindar;
+  const anchor = mindar.addAnchor(0);
+
+  // flower cluster position on the card (card width = 1)
+  const CX = 0, CY = 0.28;
+
+  const geo = new THREE.PlaneGeometry(1,1);
+  const petalMaps = ['#f2b48f','#a9bd80','#2f7f78','#f7cdb2'].map(petal);
+  const petals = Array.from({length:45}, (_, i) => {
+    const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({
+      map: petalMaps[i % 4], transparent:true, side:THREE.DoubleSide, depthWrite:false
+    }));
+    anchor.group.add(m);
+    return { m, phase: Math.random(), angle: Math.random()*6.28,
+             radius: 0.1 + Math.random()*0.45, size: 0.05 + Math.random()*0.05 };
+  });
+  const sparks = Array.from({length:30}, () => {
+    const s = new THREE.Sprite(new THREE.SpriteMaterial({
+      map: glow, transparent:true, depthWrite:false, blending:THREE.AdditiveBlending
+    }));
+    s.position.set(CX + (Math.random()-0.5)*0.8, CY + (Math.random()-0.5)*0.55, 0.05 + Math.random()*0.2);
+    anchor.group.add(s);
+    return { s, phase: Math.random()*6.28 };
+  });
+
+  anchor.onTargetFound = () => hint.style.display = 'none';
+  anchor.onTargetLost = () => { hint.textContent = 'Point at the picture card'; hint.style.display = 'block'; };
+
+  try {
+    await mindar.start();
+  } catch (e) {
+    hint.textContent = 'Could not start. Allow camera access, check that targets.mind is uploaded, then reload.';
+    return;
+  }
+  hint.textContent = 'Point at the picture card';
+
+  renderer.setAnimationLoop(ms => {
+    const t = ms / 1000;
+    for (const p of petals) {
+      const life = (t*0.18 + p.phase) % 1;        // 0 -> 1, then repeat
+      const a = p.angle + t*0.5;
+      const r = p.radius * (0.3 + life);
+      p.m.position.set(CX + Math.cos(a)*r, CY + Math.sin(a)*r*0.5 + life*0.35 - 0.05, 0.1 + Math.sin(a)*0.12);
+      p.m.rotation.set(Math.sin(t*2 + p.angle)*0.8, Math.cos(t*1.5 + p.angle), a);
+      p.m.scale.setScalar(p.size);
+      p.m.material.opacity = Math.sin(life*Math.PI);
+    }
+    for (const k of sparks) {
+      k.s.scale.setScalar(0.02 + 0.05*Math.max(0, Math.sin(t*3 + k.phase)));
+    }
+    renderer.render(scene, camera);
+  });
+}
+document.getElementById('btn').addEventListener('click', start);
+</script>
+</body>
+</html>
